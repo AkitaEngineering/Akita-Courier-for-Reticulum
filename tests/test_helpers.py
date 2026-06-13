@@ -30,3 +30,8 @@ def test_header_crc_mismatch():
     hdr[-1] ^= 0xff
     ptype, pval, plen = parse_zmodem_header(bytes(hdr))
     assert ptype == 255 and pval == 0 and plen == 0
+
+
+def test_crc_known_vectors():
+    assert crc16_func(b"123456789") == 0x29b1
+    assert crc32_func(b"123456789") == 0xcbf43926

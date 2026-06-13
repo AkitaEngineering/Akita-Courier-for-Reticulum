@@ -1,5 +1,5 @@
 # Helper utilities for Akita Zmodem logic that do not depend on Reticulum
-import crcmod
+import binascii
 
 # Akita Zmodem constants (subset required for helpers)
 AKITA_APP_NAME = "akita_zmodem"
@@ -42,8 +42,22 @@ ZMODEM_SUBPACKET_DATA_SUFFIX_LEN = 4
 CRC32_LEN = 4
 
 # CRC functions
-crc16_func = crcmod.predefined.mkCrcFun('crc-ccitt-false')
-crc32_func = crcmod.predefined.mkCrcFun('crc-32')
+def crc16_func(data):
+    """Return CRC-CCITT-FALSE for the supplied bytes."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def crc32_func(data):
+    """Return standard CRC-32 for the supplied bytes."""
+    return binascii.crc32(data) & 0xFFFFFFFF
 
 
 def zmodem_escape(data_bytes, esc_ctl=True, esc_8=False):

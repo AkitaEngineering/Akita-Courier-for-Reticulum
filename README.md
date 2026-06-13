@@ -15,7 +15,7 @@ See the full license text in the `LICENSE` file. (SPDX: GPL-3.0-or-later)
 * **ZDLE Escaping for Protocol Data:** Critical Zmodem protocol data (like the ZFILE information subpacket) is ZDLE-escaped for robustness.
 * **Conflict Policy for Existing Files:** If a transfer cannot be resumed and the destination file already exists, the receiver can prompt, overwrite automatically, or skip the file via a CLI flag.
 * **Sender and Receiver Modes:** Clear command-line driven roles.
-* **Persistent Identities:** Uses Reticulum identity files for stable, cryptographic addressing (default: `~/.akili_zmodem_id.key`).
+* **Persistent Identities:** Uses Reticulum identity files for stable, cryptographic addressing (default: `~/.akita_zmodem_id.key`).
 * **Problematic Network Friendly:** Designed with Reticulum's strengths for challenging network conditions.
 * **Basic Progress Display:** Shows percentage and byte count for receiving files.
 * **Command-Line Interface:** Easy operation via CLI arguments with verbosity options.
@@ -24,27 +24,20 @@ See the full license text in the `LICENSE` file. (SPDX: GPL-3.0-or-later)
 
 * Python 3.7 or higher
 * Reticulum Network Stack library installed (`pip install rns`)
-* `crcmod` library installed (`pip install crcmod`)
 
 ## Installation
 
 1.  **Install Reticulum:**
     If you haven't already, install the Reticulum library. The recommended way is via pip:
     ```bash
-    pip install rns
+    pip install -r requirements.txt
     ```
     For more detailed instructions, refer to the [official Reticulum installation guide](https://reticulum.network/manual/installation.html).
 
-2.  **Install `crcmod`:**
-    This library is used for CRC (Cyclic Redundancy Check) calculations.
-    ```bash
-    pip install crcmod
-    ```
-
-3.  **Get Akita Zmodem Script:**
+2.  **Get Akita Zmodem Script:**
     * **Clone the repository:**
         ```bash
-        git clone [https://github.com/AkitaEngineering/Akita-Zmodem-for-Reticulum]
+        git clone https://github.com/AkitaEngineering/Akita-Zmodem-for-Reticulum.git
         cd Akita-Zmodem-for-Reticulum
         ```
     * **Or, save the script:**
@@ -55,12 +48,12 @@ See the full license text in the `LICENSE` file. (SPDX: GPL-3.0-or-later)
 
 ## Configuration & Usage
 
-Akita Zmodem uses command-line arguments for its operation. A Reticulum identity file is required; if not specified, one will be created by default at `~/.akili_zmodem_id.key`.
+Akita Zmodem uses command-line arguments for its operation. A Reticulum identity file is required; if not specified, one will be created by default at `~/.akita_zmodem_id.key`.
 
 **Identity Management:**
 Both sender and receiver instances require a Reticulum identity.
 * Use the `-i PATH` or `--identity PATH` argument to specify the path to your Reticulum identity file.
-* If an identity path is not provided, or if the specified file does not exist, the script will attempt to create and save a new identity at the specified path (or the default `~/.akili_zmodem_id.key`).
+* If an identity path is not provided, or if the specified file does not exist, the script will attempt to create and save a new identity at the specified path (or the default `~/.akita_zmodem_id.key`).
 * It is recommended to use a persistent, backed-up identity file for any node you wish to have a stable Reticulum address.
 
 ---
@@ -92,7 +85,7 @@ Both sender and receiver instances require a Reticulum identity.
     Example output:
     ```
     Receiver started and listening for connections.
-      Reticiculum Full Node Address: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+      Reticulum Full Node Address: abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
       Service Announce Hash:     fedcba9876543210 (for aspect: akita_zmodem/transfer_server)
       Received files will be saved in: /home/user/akita_received_files
     Press Ctrl+C to stop listening.
@@ -158,11 +151,3 @@ Use `--conflict-policy overwrite` to replace non-resumable existing files automa
 * **Non-interactive receive mode:** When running the receiver without a TTY, use `--conflict-policy overwrite` or `--conflict-policy skip` to avoid interactive prompts for existing destination files.
 * **Zmodem Simplifications:** While this implementation uses key Zmodem concepts, it is not a full, byte-for-byte compatible Zmodem implementation for all features of the original serial-line protocol. For example, ZDLE escaping is applied to Zmodem protocol control data (like ZFILE info) but not to the raw ZDATA file chunks, as Reticulum Links are expected to provide an 8-bit clean transport.
 * **Logging:** Use the `-v`, `-vv`, or `-vvv` flags for increasing levels of diagnostic output, which can be helpful for troubleshooting. Reticulum's own log level is also influenced by these flags.
-
-## Future Enhancements (Potential)
-
-* Support for sending multiple files in a batch.
-* Directory (recursive) transfers.
-* More granular Zmodem sub-packetization for data (`ZCRCG`, `ZCRCQ`, etc.) for potentially different flow control behavior at the Zmodem layer.
-* Implementation of more Zmodem escape sequences (`ESCCTL`, `ESC8`) if operation over less "clean" (non-RNS) intermediate transports becomes a use case.
-* A graphical user interface (GUI).

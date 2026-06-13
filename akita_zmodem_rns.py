@@ -4,7 +4,7 @@
 # Akita Zmodem for Reticulum: A file transfer utility using a Zmodem-like
 # protocol over the Reticulum Network Stack.
 
-import crcmod
+import binascii
 import time
 import os
 import shutil
@@ -72,8 +72,22 @@ ZMODEM_SUBPACKET_DATA_SUFFIX_LEN = 4  # ZDLE + ZCRCW + crc16(2)
 CRC32_LEN = 4
 
 # CRC functions
-crc16_func = crcmod.predefined.mkCrcFun('crc-ccitt-false')
-crc32_func = crcmod.predefined.mkCrcFun('crc-32')
+def crc16_func(data):
+    """Return CRC-CCITT-FALSE for the supplied bytes."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def crc32_func(data):
+    """Return standard CRC-32 for the supplied bytes."""
+    return binascii.crc32(data) & 0xFFFFFFFF
 
 # Global context variables
 reticulum_instance = None
@@ -272,6 +286,15 @@ def delete_checkpoint(filename_basename):
         RNS.log(f"Error deleting checkpoint {checkpoint_file}: {e}", RNS.LOG_ERROR)
 
 
+def sanitize_received_filename(filename):
+    """Return a safe basename for a received file offer."""
+    normalized = filename.replace("\\", "/")
+    basename = normalized.rsplit("/", 1)[-1]
+    if basename in ("", ".", "..") or "\0" in basename:
+        raise ValueError("ZFILE filename is unsafe")
+    return basename
+
+
 def resolve_receive_conflict(filename_basename):
     """Choose how to handle an existing file that cannot be resumed."""
     if receive_conflict_policy == "overwrite":
@@ -455,9 +478,21 @@ def run_zmodem_sender_protocol():
             return
 
         ptype, pdata_offset, _ = parse_zmodem_header(packet)
+        if ptype == AKITA_ZSKIP:
+            RNS.log(f"Sender: Receiver skipped '{filename_base}'.", RNS.LOG_INFO)
+            print(f"\nFile '{filename_base}' skipped by receiver.")
+            return
+
         if ptype != AKITA_ZRPOS:
             RNS.log(f"Sender: Expected ZRPOS, got type {ptype}. Aborting.", RNS.LOG_ERROR)
             link_send(target_link, build_zmodem_header(AKITA_ZCAN))
+            return
+        if pdata_offset > current_file_size:
+            RNS.log(
+                f"Sender: Receiver requested invalid offset {pdata_offset} for {current_file_size}-byte file.",
+                RNS.LOG_ERROR,
+            )
+            link_send(target_link, build_zmodem_header(AKITA_ZABORT))
             return
 
         sender_last_acked_offset = pdata_offset
@@ -518,7 +553,16 @@ def run_zmodem_sender_protocol():
                                 break
                             else:
                                 RNS.log(f"Sender: Stale ZACK for offset {ack_offset_val}", RNS.LOG_DEBUG)
+                                ack_retries += 1
                         elif ack_type == AKITA_ZRPOS:
+                            if ack_offset_val > current_file_size:
+                                RNS.log(
+                                    f"Sender: Invalid ZRPOS {ack_offset_val} for {current_file_size}-byte file.",
+                                    RNS.LOG_ERROR,
+                                )
+                                link_send(target_link, build_zmodem_header(AKITA_ZABORT))
+                                cancel_transfer_flag.set()
+                                break
                             RNS.log(f"Sender: Received ZRPOS {ack_offset_val}. Resyncing.", RNS.LOG_INFO)
                             current_file_offset = ack_offset_val
                             f.seek(current_file_offset)
@@ -535,6 +579,7 @@ def run_zmodem_sender_protocol():
                             break
                         else:
                             RNS.log(f"Sender: Unexpected type {ack_type} while waiting for ZACK.", RNS.LOG_WARNING)
+                            ack_retries += 1
                     else:
                         RNS.log(f"Sender: Timeout waiting for ZACK. Retry {ack_retries + 1}/{max_ack_retries}", RNS.LOG_WARNING)
                         ack_retries += 1
@@ -587,8 +632,8 @@ def run_zmodem_sender_protocol():
         RNS.log(traceback.format_exc(), RNS.LOG_ERROR)
         try:
             link_send(target_link, build_zmodem_header(AKITA_ZABORT))
-        except Exception:
-            pass
+        except Exception as e_abort:
+            RNS.log(f"Sender: Could not send abort frame after exception: {e_abort}", RNS.LOG_WARNING)
     finally:
         if target_link and target_link.status != RNS.Link.CLOSED:
             try:
@@ -706,16 +751,18 @@ def run_zmodem_receiver_protocol():
         try:
             file_info_str = file_info_bytes_unescaped.decode('utf-8')
             parts = file_info_str.strip('\0').split('\0')
-            received_filename_base = os.path.basename(parts[0])
-            if not received_filename_base:
-                raise ValueError("ZFILE filename is empty")
+            received_filename_base = sanitize_received_filename(parts[0])
 
             if len(parts) > 1 and parts[1].strip():
                 attrs_str = parts[1].split(' ')
                 if len(attrs_str) >= 3:
                     current_file_size = int(attrs_str[0])
                     expected_file_mtime = int(attrs_str[1], 8)
-                    expected_file_mode = int(attrs_str[2], 8)
+                    expected_file_mode = int(attrs_str[2], 8) & 0o777
+                    if current_file_size < 0:
+                        raise ValueError("ZFILE size must be non-negative")
+                    if expected_file_mtime < 0:
+                        raise ValueError("ZFILE modification time must be non-negative")
                 else:
                     raise ValueError("ZFILE attributes incomplete")
             else:
@@ -734,11 +781,26 @@ def run_zmodem_receiver_protocol():
         checkpoint = load_checkpoint(received_filename_base)
         current_file_offset = 0
 
-        if checkpoint and checkpoint['filename'] == received_filename_base and checkpoint['size'] == current_file_size:
+        checkpoint_size = None
+        if checkpoint:
+            try:
+                checkpoint_size = int(checkpoint.get('size', -1))
+            except (TypeError, ValueError):
+                checkpoint_size = -1
+
+        if checkpoint and checkpoint.get('filename') == received_filename_base and checkpoint_size == current_file_size:
             if checkpoint.get('mtime', 0) == expected_file_mtime and checkpoint.get('mode', 0) == expected_file_mode:
-                if os.path.exists(receive_file_path) and os.path.getsize(receive_file_path) == checkpoint['offset']:
-                    RNS.log(f"Receiver: Valid checkpoint. Resuming from offset {checkpoint['offset']}", RNS.LOG_INFO)
-                    current_file_offset = checkpoint['offset']
+                try:
+                    checkpoint_offset = int(checkpoint.get('offset', -1))
+                except (TypeError, ValueError):
+                    checkpoint_offset = -1
+                if (
+                    0 <= checkpoint_offset <= current_file_size and
+                    os.path.exists(receive_file_path) and
+                    os.path.getsize(receive_file_path) == checkpoint_offset
+                ):
+                    RNS.log(f"Receiver: Valid checkpoint. Resuming from offset {checkpoint_offset}", RNS.LOG_INFO)
+                    current_file_offset = checkpoint_offset
                     receiver_last_written_offset = current_file_offset
                     resumed_transfer = True
                 else:
@@ -855,6 +917,14 @@ def run_zmodem_receiver_protocol():
                         ):
                             break
                         continue
+                    remaining_for_file = current_file_size - receiver_last_written_offset
+                    if len(actual_chunk_data) > remaining_for_file:
+                        if not request_receiver_resync(
+                            f"Receiver: ZDATA chunk exceeds advertised file size at offset {pdata_offset}.",
+                            RNS.LOG_ERROR,
+                        ):
+                            break
+                        continue
 
                     file_handle.write(actual_chunk_data)
                     file_handle.flush()
@@ -905,6 +975,7 @@ def run_zmodem_receiver_protocol():
 
         transfer_completed = (
             received_filename_base is not None and
+            eof_confirmed and
             receiver_last_written_offset == current_file_size
         )
 
@@ -912,7 +983,7 @@ def run_zmodem_receiver_protocol():
             RNS.log(f"Receiver: Transfer for '{received_filename_base}' cancelled. Checkpoint preserved.", RNS.LOG_INFO)
             return
 
-        if receiver_last_written_offset == current_file_size and received_filename_base:
+        if transfer_completed:
             try:
                 if expected_file_mtime > 0:
                     os.utime(receive_file_path, (expected_file_mtime, expected_file_mtime))
@@ -956,8 +1027,8 @@ def run_zmodem_receiver_protocol():
         RNS.log(traceback.format_exc(), RNS.LOG_ERROR)
         try:
             link_send(target_link, build_zmodem_header(AKITA_ZFERR))
-        except Exception:
-            pass
+        except Exception as e_ferr:
+            RNS.log(f"Receiver: Could not send error frame after exception: {e_ferr}", RNS.LOG_WARNING)
     finally:
         if file_handle:
             file_handle.close()
@@ -1058,6 +1129,9 @@ def main():
         RNS.log(f"Identity file '{identity_path}' not found. Creating new one.", RNS.LOG_NOTICE)
         identity = RNS.Identity()
         try:
+            identity_dir = os.path.dirname(identity_path)
+            if identity_dir:
+                os.makedirs(identity_dir, exist_ok=True)
             identity.to_file(identity_path)
             RNS.log(f"New identity created and saved to '{identity_path}'", RNS.LOG_INFO)
         except Exception as e:
@@ -1178,7 +1252,8 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
     finally:
-        try:
-            RNS.Reticulum.exit_handler()
-        except Exception:
-            pass
+        if reticulum_instance is not None:
+            try:
+                RNS.Reticulum.exit_handler()
+            except Exception as e_exit:
+                print(f"Warning: Reticulum shutdown handler failed: {e_exit}", file=sys.stderr)

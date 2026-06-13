@@ -76,6 +76,67 @@ def test_sender_resends_same_chunk_after_znak(monkeypatch, tmp_path):
     assert zdata_packets[0] == zdata_packets[1]
 
 
+def test_sender_stops_cleanly_when_receiver_skips(monkeypatch, tmp_path):
+    payload = b"skip-me"
+    send_file = tmp_path / "payload.bin"
+    send_file.write_bytes(payload)
+
+    sent_packets = []
+    peer_packets = iter([
+        azr.build_zmodem_header(azr.AKITA_ZRINIT, azr.AKITA_CANFC32),
+        azr.build_zmodem_header(azr.AKITA_ZSKIP),
+    ])
+
+    def fake_link_send(link, data):
+        sent_packets.append(data)
+        return True
+
+    monkeypatch.setattr(azr, "file_to_send_path", str(send_file))
+    monkeypatch.setattr(azr, "target_link", DummyLink())
+    monkeypatch.setattr(azr, "transfer_event", threading.Event())
+    monkeypatch.setattr(azr, "cancel_transfer_flag", threading.Event())
+    monkeypatch.setattr(azr, "session_use_crc32", False)
+    monkeypatch.setattr(azr, "link_send", fake_link_send)
+    monkeypatch.setattr(azr, "link_receive", lambda timeout=0: next(peer_packets, None))
+    monkeypatch.setattr(azr.RNS, "log", lambda *args, **kwargs: None)
+
+    azr.run_zmodem_sender_protocol()
+
+    sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
+    assert azr.AKITA_ZDATA not in sent_types
+    assert sent_types[-1] == azr.AKITA_ZFILE
+
+
+def test_sender_rejects_initial_zrpos_beyond_file_size(monkeypatch, tmp_path):
+    payload = b"too-far"
+    send_file = tmp_path / "payload.bin"
+    send_file.write_bytes(payload)
+
+    sent_packets = []
+    peer_packets = iter([
+        azr.build_zmodem_header(azr.AKITA_ZRINIT, azr.AKITA_CANFC32),
+        azr.build_zmodem_header(azr.AKITA_ZRPOS, len(payload) + 1),
+    ])
+
+    def fake_link_send(link, data):
+        sent_packets.append(data)
+        return True
+
+    monkeypatch.setattr(azr, "file_to_send_path", str(send_file))
+    monkeypatch.setattr(azr, "target_link", DummyLink())
+    monkeypatch.setattr(azr, "transfer_event", threading.Event())
+    monkeypatch.setattr(azr, "cancel_transfer_flag", threading.Event())
+    monkeypatch.setattr(azr, "session_use_crc32", False)
+    monkeypatch.setattr(azr, "link_send", fake_link_send)
+    monkeypatch.setattr(azr, "link_receive", lambda timeout=0: next(peer_packets, None))
+    monkeypatch.setattr(azr.RNS, "log", lambda *args, **kwargs: None)
+
+    azr.run_zmodem_sender_protocol()
+
+    sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
+    assert sent_types[-1] == azr.AKITA_ZABORT
+
+
 def test_resolve_receive_conflict_overwrite_policy(monkeypatch):
     monkeypatch.setattr(azr, "receive_conflict_policy", "overwrite")
     monkeypatch.setattr(azr.RNS, "log", lambda *args, **kwargs: None)
@@ -157,6 +218,33 @@ def test_receiver_rejects_empty_filename(monkeypatch, tmp_path):
 
     sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
     assert sent_types[-1] == azr.AKITA_ZFERR
+
+
+def test_receiver_rejects_unsafe_filename(monkeypatch, tmp_path):
+    sent_packets = []
+    peer_packets = iter([
+        azr.build_zmodem_header(azr.AKITA_ZRQINIT),
+        build_zfile_packet(".."),
+    ])
+
+    def fake_link_send(link, data):
+        sent_packets.append(data)
+        return True
+
+    monkeypatch.setattr(azr, "target_link", DummyLink())
+    monkeypatch.setattr(azr, "receive_directory", str(tmp_path))
+    monkeypatch.setattr(azr, "transfer_event", threading.Event())
+    monkeypatch.setattr(azr, "cancel_transfer_flag", threading.Event())
+    monkeypatch.setattr(azr, "session_use_crc32", False)
+    monkeypatch.setattr(azr, "link_send", fake_link_send)
+    monkeypatch.setattr(azr, "link_receive", lambda timeout=0: next(peer_packets, None))
+    monkeypatch.setattr(azr.RNS, "log", lambda *args, **kwargs: None)
+
+    azr.run_zmodem_receiver_protocol()
+
+    sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
+    assert sent_types[-1] == azr.AKITA_ZFERR
+    assert not (tmp_path.parent / "..checkpoint").exists()
 
 
 def test_receiver_skips_existing_file_when_policy_is_skip(monkeypatch, tmp_path):
@@ -258,6 +346,86 @@ def test_receiver_aborts_after_repeated_resync_failures(monkeypatch, tmp_path):
     sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
     assert sent_types[-1] == azr.AKITA_ZABORT
     assert azr.cancel_transfer_flag.is_set()
+
+
+def test_receiver_does_not_complete_without_zeof(monkeypatch, tmp_path):
+    sent_packets = []
+    data_payload = b"complete-size-no-eof"
+    peer_packets = iter([
+        azr.build_zmodem_header(azr.AKITA_ZRQINIT),
+        build_zfile_packet("file.bin", size=len(data_payload)),
+        azr.build_zmodem_header(azr.AKITA_ZDATA, 0) + data_payload + azr.crc32_func(data_payload).to_bytes(4, "little"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ])
+
+    def fake_link_send(link, data):
+        sent_packets.append(data)
+        return True
+
+    monkeypatch.setattr(azr, "target_link", DummyLink())
+    monkeypatch.setattr(azr, "receive_directory", str(tmp_path))
+    monkeypatch.setattr(azr, "receive_conflict_policy", "overwrite")
+    monkeypatch.setattr(azr, "transfer_event", threading.Event())
+    monkeypatch.setattr(azr, "cancel_transfer_flag", threading.Event())
+    monkeypatch.setattr(azr, "session_use_crc32", False)
+    monkeypatch.setattr(azr, "link_send", fake_link_send)
+    monkeypatch.setattr(azr, "link_receive", lambda timeout=0: next(peer_packets, None))
+    monkeypatch.setattr(azr.RNS, "log", lambda *args, **kwargs: None)
+
+    azr.run_zmodem_receiver_protocol()
+
+    sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
+    assert sent_types[-1] == azr.AKITA_ZABORT
+    assert (tmp_path / "file.bin.checkpoint").exists()
+
+
+def test_receiver_rejects_chunk_larger_than_advertised_size(monkeypatch, tmp_path):
+    sent_packets = []
+    data_payload = b"abcdef"
+    peer_packets = iter([
+        azr.build_zmodem_header(azr.AKITA_ZRQINIT),
+        build_zfile_packet("file.bin", size=3),
+        azr.build_zmodem_header(azr.AKITA_ZDATA, 0) + data_payload + azr.crc32_func(data_payload).to_bytes(4, "little"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ])
+
+    def fake_link_send(link, data):
+        sent_packets.append(data)
+        return True
+
+    monkeypatch.setattr(azr, "target_link", DummyLink())
+    monkeypatch.setattr(azr, "receive_directory", str(tmp_path))
+    monkeypatch.setattr(azr, "receive_conflict_policy", "overwrite")
+    monkeypatch.setattr(azr, "transfer_event", threading.Event())
+    monkeypatch.setattr(azr, "cancel_transfer_flag", threading.Event())
+    monkeypatch.setattr(azr, "session_use_crc32", False)
+    monkeypatch.setattr(azr, "link_send", fake_link_send)
+    monkeypatch.setattr(azr, "link_receive", lambda timeout=0: next(peer_packets, None))
+    monkeypatch.setattr(azr.RNS, "log", lambda *args, **kwargs: None)
+
+    azr.run_zmodem_receiver_protocol()
+
+    sent_types = [azr.parse_zmodem_header(packet)[0] for packet in sent_packets]
+    assert sent_types[-1] == azr.AKITA_ZABORT
+    assert (tmp_path / "file.bin").read_bytes() == b""
 
 
 def test_receiver_listener_loop_resets_after_transfer(monkeypatch):
