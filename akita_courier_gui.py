@@ -1,4 +1,5 @@
-"""Native desktop interface for the Akita Zmodem CLI worker."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Native desktop interface for the Akita Courier CLI worker."""
 
 import json
 import os
@@ -16,21 +17,25 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
     QProgressBar,
     QStackedWidget,
     QWidget,
 )
 
-from akita_zmodem_config import (
+from akita_courier_config import (
     ADDRESS_LENGTH,
+    APP_NAME,
     DEFAULT_DIRECTORY,
-    DEFAULT_IDENTITY,
+    ORGANIZATION,
+    PRODUCT_NAME,
     check_source,
+    default_identity_path,
     load_identity,
     normalize_address,
     service_hash,
 )
-from akita_zmodem_widgets import (
+from akita_courier_widgets import (
     ACCENT,
     ASSETS,
     CENTER,
@@ -53,7 +58,7 @@ from akita_zmodem_widgets import (
     set_style,
 )
 
-SCRIPT = Path(__file__).resolve().with_name("akita_zmodem_rns.py")
+SCRIPT = Path(__file__).resolve().with_name("akita_courier.py")
 ADDRESS_HINT = f"Use the {ADDRESS_LENGTH}-character hash from the receiver."
 POLICIES = {
     "prompt": ("Ask before replacing", "Unanswered requests are skipped after 25 seconds."),
@@ -63,8 +68,9 @@ POLICIES = {
 
 
 def configure_app(app):
-    app.setApplicationName("Akita Zmodem")
-    app.setOrganizationName("Akita Engineering")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(PRODUCT_NAME)
+    app.setOrganizationName(ORGANIZATION)
     app.setWindowIcon(QIcon(str(ASSETS / "akita.svg")))
     app.setStyle("Fusion")
     font = QFont()
@@ -86,6 +92,18 @@ def configure_app(app):
     app.setPalette(palette)
     theme = (ASSETS / "theme.qss").read_text(encoding="utf-8")
     app.setStyleSheet(theme.replace("__ASSETS__", ASSETS.as_posix()))
+
+
+def app_settings():
+    """Carry over saved paths once, leaving the old preferences untouched."""
+    settings = QSettings()
+    if not settings.contains("importedPaths"):
+        previous = QSettings(ORGANIZATION, "Akita Zmodem")
+        for key in ("identity", "folder", "config"):
+            if not settings.contains(key) and previous.contains(key):
+                settings.setValue(key, previous.value(key))
+        settings.setValue("importedPaths", True)
+    return settings
 
 
 def dialog(parent, title):
@@ -216,13 +234,9 @@ class Window(QWidget):
     def __init__(self, args, settings=None):
         super().__init__()
         self.setObjectName("window")
-        self.setWindowTitle("Akita Zmodem for Reticulum")
-        self.settings = settings if settings is not None else QSettings()
-        self.identity = (
-            args.identity
-            if args.identity != DEFAULT_IDENTITY
-            else self.settings.value("identity", DEFAULT_IDENTITY)
-        )
+        self.setWindowTitle(PRODUCT_NAME)
+        self.settings = settings if settings is not None else app_settings()
+        self.identity = args.identity or self.settings.value("identity", default_identity_path())
         self.config = args.config or self.settings.value("config", "")
         self.folder = (
             args.recvdir
@@ -241,11 +255,7 @@ class Window(QWidget):
         root = layout(self, 0, (28, 0, 28, 28))
         header = layout(None, 12, (2, 21, 0, 21), True)
         header.addWidget(glyph("akita", 41))
-        header.addWidget(label("Akita Zmodem", "brand"))
-        header.addSpacing(3)
-        header.addWidget(rule(True))
-        header.addSpacing(3)
-        header.addWidget(label("Reticulum file transfer", "secondary"))
+        header.addWidget(label(PRODUCT_NAME, "brand"))
         header.addStretch()
         header.addWidget(button("Help", self.help, "help", "quiet"))
         self.settings_button = button("Settings", self.preferences, "settings")
@@ -792,7 +802,7 @@ class Window(QWidget):
         box.addWidget(warning)
 
         def save():
-            path = os.path.abspath(os.path.expanduser(key.edit.text().strip() or DEFAULT_IDENTITY))
+            path = os.path.abspath(os.path.expanduser(key.edit.text().strip() or default_identity_path()))
             directory = os.path.expanduser(config.edit.text().strip())
             try:
                 if directory and not os.path.isfile(os.path.join(directory, "config")):
@@ -846,6 +856,26 @@ class Window(QWidget):
         ):
             box.addWidget(label(title, "label"))
             box.addWidget(label(text, "secondary", True))
+        actions = layout(None, 8, horizontal=True)
+        actions.addWidget(button("About Akita Courier", lambda: self.about(window), style="quiet"))
+        actions.addStretch()
+        actions.addWidget(button("Close", window.accept))
+        box.addLayout(actions)
+        window.exec()
+
+    def about(self, parent):
+        window, box = dialog(parent, PRODUCT_NAME)
+        window.resize(610, 490)
+        box.addWidget(label(ORGANIZATION + "  ·  GPL-3.0-or-later", "secondary"))
+        license_text = QPlainTextEdit()
+        license_text.setReadOnly(True)
+        license_text.setAccessibleName("Copyright and license")
+        try:
+            contents = [(SCRIPT.parent / file).read_text(encoding="utf-8") for file in ("NOTICE", "LICENSE")]
+            license_text.setPlainText("\n".join(contents))
+        except OSError as error:
+            license_text.setPlainText(str(error))
+        box.addWidget(license_text, 1)
         box.addWidget(button("Close", window.accept))
         window.exec()
 

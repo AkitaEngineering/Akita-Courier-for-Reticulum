@@ -1,8 +1,8 @@
-# Helper utilities for Akita Zmodem logic that do not depend on Reticulum
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""ZMODEM framing and checksum helpers for Akita Courier for Reticulum."""
+
 import binascii
 
-# Akita Zmodem constants (subset required for helpers)
-AKITA_APP_NAME = "akita_zmodem"
 AKITA_ZPAD = b'*'
 AKITA_ZDLE = b'\x18'
 AKITA_ZDLEE = b'\x58'

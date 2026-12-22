@@ -1,6 +1,6 @@
 import threading
 
-import akita_zmodem_rns as azr
+import akita_courier as azr
 
 
 class DummyLink:

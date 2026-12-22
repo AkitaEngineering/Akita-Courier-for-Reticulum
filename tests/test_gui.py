@@ -14,7 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 from test_loopback import make_configs
 
-from akita_zmodem_gui import Window, configure_app
+from akita_courier_gui import Window, configure_app
 
 
 def wait_until(condition, timeout=6):
@@ -186,3 +186,24 @@ def test_live_gui_resume_and_replace(windows, tmp_path):
     wait_until(lambda: receiver.process is None)
     click(receiver.activity.clear_button)
     assert receiver.activity.items.count() == 0
+
+
+def test_brand_and_previous_settings(app, monkeypatch, tmp_path):
+    import akita_courier_gui as gui
+
+    assert app.applicationDisplayName() == "Akita Courier for Reticulum"
+    assert app.applicationName() == "Akita Courier"
+    assert gui.SCRIPT.name == "akita_courier.py" and gui.SCRIPT.is_file()
+
+    current = QSettings(str(tmp_path / "current.ini"), QSettings.Format.IniFormat)
+    previous = QSettings(str(tmp_path / "previous.ini"), QSettings.Format.IniFormat)
+    for key in ("identity", "folder", "config"):
+        previous.setValue(key, f"previous/{key}")
+    current.setValue("config", "new/config")
+    monkeypatch.setattr(gui, "QSettings", lambda *args: previous if args else current)
+    assert gui.app_settings().value("identity") == "previous/identity"
+    assert current.value("folder") == "previous/folder"
+    assert current.value("config") == "new/config"
+    current.remove("folder")
+    assert not gui.app_settings().contains("folder")
+    assert previous.value("folder") == "previous/folder"

@@ -1,4 +1,5 @@
-"""Small, reusable Qt controls and scalable artwork for Akita Zmodem."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Small, reusable Qt controls and scalable artwork for Akita Courier."""
 
 from html import escape
 from pathlib import Path

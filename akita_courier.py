@@ -1,8 +1,5 @@
-# akita_zmodem_rns.py
-# GPLv3 Licensed
-#
-# Akita Zmodem for Reticulum: A file transfer utility using a Zmodem-like
-# protocol over the Reticulum Network Stack.
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Akita Courier for Reticulum. Desktop launcher and command-line transfers."""
 
 import argparse
 import json
@@ -17,19 +14,21 @@ import time
 
 import RNS
 
-from akita_zmodem_config import (
+from akita_courier_config import (
     DEFAULT_DIRECTORY,
     DEFAULT_IDENTITY,
     MAX_FILE_SIZE,
+    PRODUCT_NAME,
+    RNS_NAMESPACE,
     SERVICE,
     check_source,
+    default_identity_path,
     load_identity,
     normalize_address,
     service_hash,
     validate_filename,
 )
-from akita_zmodem_helpers import (
-    AKITA_APP_NAME,
+from akita_courier_helpers import (
     AKITA_CANFC32,
     AKITA_ZABORT,
     AKITA_ZACK,
@@ -707,7 +706,7 @@ def find_destination(address, timeout=30):
                 remote = RNS.Identity.recall(candidate)
                 if remote and service_hash(remote) == candidate and raw in (candidate, remote.hash):
                     return RNS.Destination(
-                        remote, RNS.Destination.OUT, RNS.Destination.SINGLE, AKITA_APP_NAME, SERVICE
+                        remote, RNS.Destination.OUT, RNS.Destination.SINGLE, RNS_NAMESPACE, SERVICE
                     )
         if not requested:
             for candidate in candidates:
@@ -735,7 +734,7 @@ def run_network(args):
         if not os.access(receive_directory, os.W_OK | os.X_OK):
             raise PermissionError(f"Cannot write to {receive_directory}.")
 
-    identity = load_identity(args.identity)
+    identity = load_identity(args.identity or default_identity_path())
     levels = [RNS.LOG_NOTICE, RNS.LOG_INFO, RNS.LOG_DEBUG, RNS.LOG_EXTREME]
     reticulum_instance = RNS.Reticulum(
         configdir=os.path.expanduser(args.config) if args.config else None,
@@ -761,10 +760,10 @@ def run_network(args):
             raise ConnectionError("Could not connect. Make sure the receiver is listening and available.")
         return 0 if transfer_result in ("success", "skipped") else 1
 
-    server = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, AKITA_APP_NAME, SERVICE)
+    server = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, RNS_NAMESPACE, SERVICE)
     server.set_link_established_callback(server_link_established)
     server.announce()
-    print("Receiver started and listening for connections.")
+    print(f"{PRODUCT_NAME} is listening for connections.")
     print(f"  Reticulum identity hash: {identity.hash.hex()}")
     print(f"  Service Announce Hash: {server.hash.hex()}")
     print(f"  Receive folder: {receive_directory}")
@@ -776,7 +775,7 @@ def run_network(args):
 
 def main():
     global event_stream
-    parser = argparse.ArgumentParser(description="Akita Zmodem for Reticulum")
+    parser = argparse.ArgumentParser(description=PRODUCT_NAME)
     parser.add_argument(
         "mode",
         nargs="?",
@@ -788,8 +787,7 @@ def main():
         "-i",
         "--identity",
         metavar="PATH",
-        default=DEFAULT_IDENTITY,
-        help="Path to an existing or new Reticulum identity (default: %(default)s).",
+        help=f"Path to a Reticulum identity. New installations use {DEFAULT_IDENTITY}.",
     )
     parser.add_argument("--config", metavar="DIR", help="Reticulum configuration directory.")
     parser.add_argument("-d", "--destination", metavar="HASH", help="Receiver's service or identity hash.")
@@ -818,7 +816,7 @@ def main():
     args = parser.parse_args()
     if args.mode == "gui":
         try:
-            from akita_zmodem_gui import run_gui
+            from akita_courier_gui import run_gui
         except ImportError as error:
             parser.error(
                 f"Desktop support needs PySide6. Install requirements.txt with Python 3.9+ ({error})."

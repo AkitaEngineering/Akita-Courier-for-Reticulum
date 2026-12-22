@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Address, identity and file checks shared by the desktop app and CLI."""
 
 import os
@@ -6,13 +7,28 @@ import stat
 
 import RNS
 
-from akita_zmodem_helpers import AKITA_APP_NAME
+APP_NAME = "Akita Courier"
+PRODUCT_NAME = f"{APP_NAME} for Reticulum"
+ORGANIZATION = "Akita Engineering"
 
+# This pair is part of Reticulum address derivation. Changing it would make
+# saved addresses unreachable and disconnect earlier versions of the app.
+RNS_NAMESPACE = "akita_zmodem"
 SERVICE = "transfer_server"
-DEFAULT_IDENTITY = "~/.akita_zmodem_id.key"
+DEFAULT_IDENTITY = "~/.akita_courier_id.key"
+LEGACY_IDENTITY = "~/.akita_zmodem_id.key"
 DEFAULT_DIRECTORY = "~/akita_received_files"
 ADDRESS_LENGTH = RNS.Reticulum.TRUNCATED_HASHLENGTH // 4
 MAX_FILE_SIZE = (1 << 32) - 1  # ZDATA offsets and ZEOF are unsigned 32-bit values.
+
+
+def default_identity_path():
+    """Reuse the original key in place when upgrading, without copying secrets."""
+    if not os.path.lexists(os.path.expanduser(DEFAULT_IDENTITY)) and os.path.lexists(
+        os.path.expanduser(LEGACY_IDENTITY)
+    ):
+        return LEGACY_IDENTITY
+    return DEFAULT_IDENTITY
 
 
 def normalize_address(value):
@@ -26,7 +42,7 @@ def normalize_address(value):
 
 
 def service_hash(identity):
-    return RNS.Destination.hash(identity, AKITA_APP_NAME, SERVICE)
+    return RNS.Destination.hash(identity, RNS_NAMESPACE, SERVICE)
 
 
 def load_identity(path):
@@ -58,7 +74,9 @@ def validate_filename(name):
     ):
         raise ValueError("The filename contains unsupported characters.")
     if name.lower().endswith((".checkpoint", ".akita-part")):
-        raise ValueError("Rename the file first. Akita reserves .checkpoint and .akita-part for transfers.")
+        raise ValueError(
+            "Rename the file first. Akita Courier reserves .checkpoint and .akita-part for transfers."
+        )
 
 
 def check_source(path):

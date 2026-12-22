@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 from test_protocol_runtime import DummyLink, build_zfile_packet
 
-import akita_zmodem_rns as azr
-from akita_zmodem_config import MAX_FILE_SIZE, check_source, load_identity, normalize_address
+import akita_courier as azr
+from akita_courier_config import MAX_FILE_SIZE, check_source, load_identity, normalize_address
 
 header = azr.build_zmodem_header
 
@@ -203,3 +203,18 @@ def test_identity_and_address_round_trip(tmp_path):
     with pytest.raises(ValueError):
         load_identity(key)
     assert key.read_bytes() == b"broken"
+
+
+def test_identity_upgrade_keeps_receive_address(tmp_path, monkeypatch):
+    from akita_courier_config import DEFAULT_IDENTITY, LEGACY_IDENTITY, default_identity_path, service_hash
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    assert default_identity_path() == DEFAULT_IDENTITY
+    previous = load_identity(LEGACY_IDENTITY)
+    expected = azr.RNS.Destination.hash(previous, "akita_zmodem", "transfer_server")
+    assert service_hash(load_identity(default_identity_path())) == expected
+    assert not os.path.exists(os.path.expanduser(DEFAULT_IDENTITY))
+    new_identity = load_identity(DEFAULT_IDENTITY)
+    assert load_identity(default_identity_path()).hash == new_identity.hash
+    assert load_identity(LEGACY_IDENTITY).hash == previous.hash

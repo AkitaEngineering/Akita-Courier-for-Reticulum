@@ -90,3 +90,7 @@ QScrollBar::handle:vertical { background: #424859; border-radius: 3px; min-heigh
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QToolTip { color: white; background: #303542; padding: 5px; border: 1px solid #505568; }
+QPlainTextEdit {
+    background: #181b23; border: 1px solid #30343e; border-radius: 10px;
+    padding: 10px; color: #d0d4df;
+}

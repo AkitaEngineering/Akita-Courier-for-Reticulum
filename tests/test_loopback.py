@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "akita_zmodem_rns.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "akita_courier.py"
 
 
 def make_configs(folder):

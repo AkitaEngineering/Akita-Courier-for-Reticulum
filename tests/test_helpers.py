@@ -1,6 +1,6 @@
 import os
 import random
-from akita_zmodem_helpers import zmodem_escape, zmodem_unescape, build_zmodem_header, parse_zmodem_header, crc16_func, crc32_func, AKITA_ZDLE, AKITA_ZDLEE
+from akita_courier_helpers import zmodem_escape, zmodem_unescape, build_zmodem_header, parse_zmodem_header, crc16_func, crc32_func, AKITA_ZDLE, AKITA_ZDLEE
 
 
 def test_escape_unescape_roundtrip():
